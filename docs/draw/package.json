@@ -6,12 +6,7 @@
     "draw": "node draw.mjs"
   },
   "dependencies": {
-    "@fontsource/fredoka": "6.0.0",
     "@fontsource/josefin-sans": "6.0.0",
-    "@fontsource/jost": "6.0.0",
-    "@fontsource/lilita-one": "6.0.0",
-    "@fontsource/outfit": "6.0.0",
-    "@fontsource/rubik": "6.0.0",
     "fontkit": "3.1.1"
   }
 }
