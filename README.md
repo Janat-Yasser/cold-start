@@ -1,121 +1,117 @@
-# Serverless Cold-Start Mitigation Simulator
+<p align="center"><picture>
+<source media="(max-width: 640px)" srcset="docs/pictures/hero-phone.svg">
+<img src="docs/pictures/hero.svg" width="100%" alt="The first guests wait in the snow. A queue of guests stands outside an inn at night while only three of its windows are lit. One by one the other rooms light up and the guests go in. Every window is a container, every guest is a request.">
+</picture></p>
 
-A discrete-event(ish) simulator of a FaaS (serverless function) platform, built to
-compare three cold-start mitigation strategies under bursty traffic:
+<p align="center">
+<a href="#three-ways-to-run-the-inn">Three ways to run it</a> &nbsp;
+<a href="#what-came-out">What came out</a> &nbsp;
+<a href="#run-it">Run it</a> &nbsp;
+<a href="#two-bugs-worth-knowing-about">Two bugs</a> &nbsp;
+<a href="#what-this-leaves-out">What it leaves out</a> &nbsp;
+<a href="coldstart_paper.docx">The report</a>
+</p>
 
-1. **Reactive (baseline)** — no proactive warming. A new container is only
-   created when a request arrives and no warm container is available.
-2. **Keep-warm pool** — a fixed number of containers (N) are always kept
-   warm, regardless of current demand. Swept over N = 2, 5, 10, 15, 20, 30, 45.
-3. **Predictive pre-warming** — forecasts near-future demand from a
-   trend-adjusted moving average of recent arrivals, and proactively
-   provisions a floor of containers sized to the forecast.
+# Serverless cold starts, simulated
 
-No cloud account, Kubernetes cluster, or GPU is needed — everything runs as a
-pure Python simulation.
+When a serverless app goes quiet, its containers are thrown away. The next request has to wait for a new one: a **cold
+start**. This simulator measures how often that happens when traffic comes in bursts, and what it costs to avoid it. It
+is plain Python, with no cloud account and no cluster.
 
-## How it works
+## Three ways to run the inn
 
-Time is modeled continuously (sub-second precision) within 1-second
-accounting ticks. Each second:
-- Requests arrive following a time-varying Poisson process (a steady low
-  base rate, plus scripted traffic bursts).
-- Each request needs a container. If a warm one is free, it's used
-  (fast). If not, a new one is created, incurring a cold-start penalty.
-- Containers that finish serving go idle, and are torn down after 300
-  seconds of inactivity (unless a policy is actively protecting them as
-  part of its "floor").
+<p align="center"><picture>
+<source media="(max-width: 640px)" srcset="docs/pictures/night-phone.svg">
+<img src="docs/pictures/night.svg" width="100%" alt="The bill is every lit window. The same four hours, run three ways, drawn as skylines of how many containers were alive. Lighting a room when someone knocks costs 50 container-hours, and 15.5% of guests wait when a rush starts. Keeping 20 rooms warm all night costs 96, and 8.8% wait. Watching the road and getting ready costs 54, and 15.4% wait.">
+</picture></p>
 
-Five bursts are injected across a 4-hour simulated window: three **sudden**
-step-function spikes (no warning, the "viral link" scenario) and two
-**ramping** bursts that build up over 30-45 seconds (the "marketing push"
-scenario). This mix matters — see Results.
+- **Reactive.** A container is created only when a request finds none free. This is the baseline.
+- **Keep-warm.** A fixed number is always kept running, however quiet it gets. I tried 2, 5, 10, 15, 20, 30 and 45.
+- **Predictive.** It looks at the last 20 seconds of traffic, extends the trend 10 seconds ahead, and starts what it
+  expects to need.
 
-## Running it
+Every run is the same four hours: about one request a second, plus five bursts of 15 to 50 times that. Three arrive with
+no warning and two build up over 30 to 45 seconds. A container that sits idle for five minutes is torn down.
+
+## What came out
+
+<p align="center"><picture>
+<source media="(max-width: 640px)" srcset="docs/pictures/crowd-phone.svg">
+<img src="docs/pictures/crowd.svg" width="100%" alt="You can only prepare for a crowd you can see coming. Icicles show the share of guests who wait. When a crowd builds up over 30 to 45 seconds: 4.6% if rooms are lit on a knock, 3.3% if someone watches the road, 0.8% with 20 rooms kept warm. When a crowd appears from nowhere: 10.6%, 10.6% and 6.2%.">
+</picture></p>
+
+1. **Nothing clever helps with a crowd from nowhere.** With no early sign in the traffic, prediction does no better than
+   waiting for the knock. Only a large warm pool helps, and it costs two to four times as much.
+2. **Prediction pays when the crowd builds up.** It cuts cold starts from 4.6% to 3.3%. That is what keeping 10
+   containers warm achieves, for 54 container-hours instead of 64.
+3. **Warmth can simply be bought.** With 45 containers always on, 1.2% of requests wait at the start of a rush instead
+   of 15.5%, for 3.6 times the container-hours.
+
+<details>
+<summary><b>All nine policies</b></summary>
+<br>
+
+Share of requests that hit a cold start, and container-hours. Means over five seeds.
+
+| Policy | Start of any rush (first 10 s) | While it builds up | Sudden rush (first 15 s) | Container-hours |
+|---|---|---|---|---|
+| Reactive | 15.5% | 4.6% | 10.6% | 50.4 |
+| Keep-warm, 2 | 14.9% | 4.7% | 10.3% | 50.0 |
+| Keep-warm, 5 | 15.5% | 4.9% | 10.7% | 51.0 |
+| Keep-warm, 10 | 12.0% | 3.3% | 8.6% | 64.3 |
+| Keep-warm, 15 | 10.0% | 2.2% | 7.0% | 79.2 |
+| Keep-warm, 20 | 8.8% | 0.8% | 6.2% | 95.5 |
+| Keep-warm, 30 | 4.5% | 0.1% | 3.2% | 127.2 |
+| Keep-warm, 45 | 1.2% | 0.0% | 0.9% | 182.2 |
+| **Predictive** | 15.4% | **3.3%** | 10.6% | 53.9 |
+
+Over the whole four hours only about 0.6% of requests are cold in the reactive case. Almost all of the trouble sits in
+the first seconds of a rush, which is why the table looks there. Standard deviations are in
+[`outputs/aggregated_results.csv`](outputs/aggregated_results.csv).
+
+</details>
+
+<details>
+<summary><b>The charts the script draws</b></summary>
+<br>
+
+| | |
+|---|---|
+| ![Cold-start rate by kind of traffic, for three policies](outputs/conditioned_rates.png) | ![Cost against cold starts while traffic builds up, for all nine policies](outputs/cost_frontier.png) |
+| ![Containers around a burst that builds up](outputs/timeline_ramp.png) | ![Containers around a sudden burst](outputs/timeline_sudden.png) |
+
+</details>
+
+## Run it
 
 ```bash
 pip install -r requirements.txt
-python src/experiments.py   # runs all 9 policies x 5 random seeds, saves CSVs
-python src/plots.py         # builds the 4 figures from the results
+python main.py       # all nine policies, five seeds each, then the four charts
 ```
 
-Outputs land in `outputs/`:
-- `raw_runs.csv` — every individual run (policy x seed)
-- `aggregated_results.csv` — mean/std across seeds per policy
-- `config.json` — exact workload parameters used
-- `conditioned_rates.png`, `cost_frontier.png`, `timeline_ramp.png`, `timeline_sudden.png`
+It takes under a minute. The seeds are fixed, so you get the same numbers as above. Everything lands in `outputs/`: every
+run in `raw_runs.csv`, the averages in `aggregated_results.csv`, the traffic settings in `config.json`.
 
-## Results
+## Two bugs worth knowing about
 
-| Policy | Onset cold-start rate | Ramp-transition rate | Sudden-peak rate | Container-hours |
-|---|---|---|---|---|
-| Reactive | 15.5% | 4.6% | 10.6% | 50.4 |
-| Keep-warm (N=2) | 14.9% | 4.7% | 10.3% | 50.0 |
-| Keep-warm (N=10) | 12.0% | 3.3% | 8.6% | 64.3 |
-| Keep-warm (N=20) | 8.8% | 0.8% | 6.2% | 95.5 |
-| Keep-warm (N=45) | 1.2% | 0.0% | 0.9% | 182.2 |
-| **Predictive** | 15.4% | **3.3%** | 10.6% | 53.9 |
+Both gave plausible, wrong numbers without raising an error.
 
-Three findings fall out of this:
+- **The clock was too coarse.** The first version let a container serve one request per one-second tick, though a
+  request takes less than a second. Cold starts looked ten times more common than they should. Requests are now handled
+  at their exact time within each second.
+- **The forecast needed more history than it had.** The predictive policy waited for a full 20 seconds of data. By then
+  a 30-second build-up was two thirds over. It now works with whatever it has seen so far.
 
-1. **Sudden, unannounced bursts hurt everyone equally** (except very large,
-   expensive static pools). There's no getting around this: if there's no
-   leading signal in the traffic, no amount of cleverness in the policy
-   can anticipate it — only brute-force over-provisioning helps, and that
-   costs 2-4x more container-hours.
-2. **Predictive pre-warming earns its keep specifically on ramping
-   traffic**: it cuts the ramp-transition cold-start rate from 4.6% to
-   3.3% (a ~29% relative reduction) — matching what a keep-warm(N=10) pool
-   achieves, while costing about as much as keep-warm(N=2-5) (53.9 vs
-   64.3 container-hours). It provides essentially no benefit for sudden
-   bursts or steady-state traffic, which is exactly what you'd expect
-   from a method that works by extrapolating a trend that has to exist
-   in the first place.
-3. **Static keep-warm pools trade cost for reliability cleanly and
-   predictably** — the cost/cold-start-rate frontier in `cost_frontier.png`
-   is smooth and monotonic, which is a useful sanity check that the
-   simulator behaves the way a real system should.
+## What this leaves out
 
-## Two bugs worth knowing about (and why they mattered)
+- Real platforms isolate tenants, run several requests in one container, and start some languages much faster than
+  others. None of that is here.
+- The forecast is a straight line through recent traffic, not a trained model. That keeps it easy to check, and it will
+  miss daily patterns.
+- The traffic is scripted, not a production trace. The difference between sudden and building bursts should carry over.
+  The exact percentages belong to this setup.
 
-Building this surfaced two real modeling bugs, both worth mentioning
-because they're the kind of thing that silently invalidates a simulation
-without throwing an error:
-
-- **Tick granularity was hiding all the signal.** The first version used
-  1-second ticks and only let a container serve one request per tick,
-  even though real service times are far shorter (~150ms-800ms). That
-  artificially capped each container's throughput and made cold starts
-  look 10x more common than they should be. Fixed by processing arrivals
-  at exact sub-second timestamps within each tick.
-- **The predictive policy's window was longer than the bursts it was
-  supposed to predict.** Its 20-second forecasting window meant it
-  produced no forecast at all until 20 seconds of data had accumulated —
-  by which point a 30-second ramp was already 60%+ over. Fixed by
-  forecasting from whatever partial window is available instead of
-  waiting for a full one.
-
-Both are documented in the code comments and are worth reading if you're
-adapting this for your own workload — they're easy mistakes to make and
-easy to miss, since the simulation runs fine and produces plausible-looking
-(if quietly wrong) numbers either way.
-
-## Honest limitations
-
-- This is a simplified model. Real FaaS platforms have per-tenant
-  isolation, multiple concurrency-per-container modes, network cold
-  starts (VPC attachment, provisioned concurrency warm-up), and
-  language-runtime-specific cold-start distributions (interpreted
-  languages cold-start much faster than JVM-based ones).
-- The predictive policy uses a simple trend-extrapolation forecaster, not
-  a trained model. It's intentionally simple so its behavior is fully
-  auditable, at the cost of missing more complex seasonal patterns a
-  learned model might catch.
-- Traffic here is scripted (known bursts at known times) rather than
-  drawn from a real production trace; the qualitative findings (sudden
-  vs. ramping bursts behave very differently) should transfer, but exact
-  percentages are specific to this workload's parameters.
-
-## License
+The full write-up is in [`coldstart_paper.docx`](coldstart_paper.docx). The simulator is
+[`src/simulate.py`](src/simulate.py).
 
 © 2026 Janat Yasser. All rights reserved. See [LICENSE](LICENSE).
